@@ -1,0 +1,50 @@
+name: Build Garry's mod(android)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: '빌드할 ABI (쉼표로 구분, 예: armeabi-v7a 또는 arm64-v8a)'
+        required: false
+        default: 'arm64-v8a'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK (cmdline-tools)
+        run: |
+          echo "y" | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0" || \
+          echo "y" | ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build release APK
+        run: |
+          ABIS="${{ github.event.inputs.abis }}"
+          if [ -z "$ABIS" ]; then ABIS="arm64-v8a"; fi
+          ./gradlew assembleRelease -Pabis="$ABIS" --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GarrysModAndroid-apk
+          path: build/outputs/apk/release/*.apk
+          if-no-files-found: error
