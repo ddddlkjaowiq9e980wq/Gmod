@@ -1,0 +1,107 @@
+// Garry's mod(android) - srceng 런처
+//
+// 기존 Ant(build.xml) 대신 Gradle 로 빌드합니다. (JavaSteam 라이브러리가 Maven 의존성이라 필요)
+// 요구사항: JDK 17, Android SDK (platform 34, build-tools), Gradle 8.9 이상 또는 Android Studio
+//
+//   gradle assembleDebug        ->  build/outputs/apk/debug/GarrysModAndroid-debug.apk
+//
+// 네이티브 라이브러리(libmain.so, libclient.so, libserver.so, libRegal.so, liblauncher.so,
+// libSDL2.so, libtierhook.so ...)는 예전과 동일하게 libs/armeabi-v7a/ 에 넣어 두면 됩니다.
+
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+android {
+    namespace 'com.valvesoftware.source'      // R 클래스 패키지 (소스의 import 그대로 유지)
+    compileSdk 34
+
+    defaultConfig {
+        // 원본 srceng 앱(com.valvesoftware.source)과 나란히 설치할 수 있게 id 만 분리.
+        // 네이티브 쪽에서 패키지명을 하드코딩했다면 이 줄을 'com.valvesoftware.source' 로 되돌리세요.
+        applicationId 'com.valvesoftware.source.gmod'
+        minSdk 26                // JavaSteam(java.util.concurrent, java.time 등) 때문에 Android 8.0 이상
+        targetSdk 24             // 원본과 동일 (레거시 저장소 권한 모델 유지)
+        versionCode 1
+        versionName '1.12-gmod'
+
+        // srceng 네이티브 빌드가 armeabi-v7a 뿐이므로 32비트로 고정.
+        // (zstd-jni 등이 arm64 .so 를 끌고 오면 앱이 64비트 프로세스로 떠서 엔진 로딩이 실패합니다.)
+        // arm64 용 엔진을 빌드하게 되면 'arm64-v8a' 를 추가하고 libs/arm64-v8a/ 에 넣으세요.
+        // 기본은 32비트. 64비트(arm64) 엔진을 쓸 때는:  gradle assembleRelease -Pabis=arm64-v8a
+        //  (엔진 .so 는 libs/arm64-v8a/ 에 넣을 것)
+        def abis = (project.findProperty('abis') ?: 'armeabi-v7a').toString().split(',')
+        ndk {
+            abiFilters.addAll(abis)
+        }
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+            assets.srcDirs = ['assets']
+            jniLibs.srcDirs = ['libs']
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            // 엔진이 APP_LIB_PATH(nativeLibraryDir) 아래의 .so 를 경로로 직접 dlopen 하므로 반드시 압축 해제.
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += [
+                '/META-INF/{AL2.0,LGPL2.1}',
+                '/META-INF/INDEX.LIST',
+                '/META-INF/DEPENDENCIES',
+                '/META-INF/io.netty.versions.properties',
+                '/META-INF/versions/9/OSGI-INF/MANIFEST.MF',
+                '/META-INF/*.kotlin_module'
+            ]
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            outputFileName = "GarrysModAndroid-${variant.buildType.name}.apk"
+        }
+    }
+}
+
+dependencies {
+    // Steam 로그인 / 다운로드 (JavaSteam)
+    implementation('in.dragonbra:javasteam:1.8.0') {
+        exclude group: 'com.github.luben', module: 'zstd-jni'
+    }
+    implementation('in.dragonbra:javasteam-depotdownloader:1.8.0') {
+        exclude group: 'com.github.luben', module: 'zstd-jni'
+    }
+
+    // JavaSteam 이 요구하는 의존성 (README: 암호화 / 압축은 사용하는 쪽에서 추가)
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.83'
+    implementation 'org.tukaani:xz:1.11'
+    implementation 'com.github.luben:zstd-jni:1.5.7-6@aar'     // Android 는 aar
+
+    // 런처 코드에서 직접 참조하는 타입 (OkHttpClient, kotlin 표준 라이브러리)
+    implementation 'com.squareup.okhttp3:okhttp:5.3.2'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.21'
+}
